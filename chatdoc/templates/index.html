@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>DocQA - Ask questions about your PDF</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 750px;
+            margin: 40px auto;
+            padding: 0 20px;
+            background: #f5f5f5;
+            color: #333;
+        }
+
+        h1 {
+            font-size: 24px;
+            margin-bottom: 5px;
+        }
+
+        p.subtitle {
+            color: #666;
+            margin-top: 0;
+        }
+
+        .card {
+            background: white;
+            border-radius: 8px;
+            padding: 20px;
+            margin-bottom: 20px;
+            box-shadow: 0 1px 4px rgba(0,0,0,0.1);
+        }
+
+        label {
+            font-weight: bold;
+            display: block;
+            margin-bottom: 8px;
+        }
+
+        input[type="file"] {
+            display: block;
+            margin-bottom: 12px;
+        }
+
+        input[type="text"] {
+            width: 100%;
+            padding: 10px;
+            font-size: 15px;
+            border: 1px solid #ccc;
+            border-radius: 5px;
+            box-sizing: border-box;
+            margin-bottom: 10px;
+        }
+
+        button {
+            padding: 10px 20px;
+            background: #2563eb;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            font-size: 15px;
+            cursor: pointer;
+        }
+
+        button:hover {
+            background: #1d4ed8;
+        }
+
+        button:disabled {
+            background: #93c5fd;
+            cursor: not-allowed;
+        }
+
+        #upload-status {
+            margin-top: 10px;
+            font-size: 14px;
+        }
+
+        #ask-section {
+            display: none;
+        }
+
+        #doc-name {
+            color: #2563eb;
+            font-weight: bold;
+        }
+
+        .answer-box {
+            background: #f0f9ff;
+            border-left: 4px solid #2563eb;
+            padding: 15px;
+            border-radius: 5px;
+            margin-bottom: 15px;
+        }
+
+        .answer-box .question {
+            font-weight: bold;
+            margin-bottom: 6px;
+        }
+
+        .answer-box .answer {
+            font-size: 16px;
+            margin-bottom: 6px;
+        }
+
+        .answer-box .confidence {
+            font-size: 13px;
+            color: #666;
+        }
+
+        details {
+            margin-top: 8px;
+            font-size: 13px;
+            color: #555;
+        }
+
+        summary {
+            cursor: pointer;
+            color: #2563eb;
+        }
+
+        .error {
+            color: red;
+            font-size: 14px;
+        }
+
+        .success {
+            color: green;
+            font-size: 14px;
+        }
+    </style>
+</head>
+<body>
+
+    <h1>📄 DocQA</h1>
+    <p class="subtitle">Upload a PDF and ask questions about it. Answers come only from your document.</p>
+
+    <!-- Step 1: Upload PDF -->
+    <div class="card">
+        <label>Step 1: Upload a PDF</label>
+        <input type="file" id="pdf-input" accept=".pdf">
+        <button id="upload-btn" onclick="uploadPDF()">Upload & Process</button>
+        <div id="upload-status"></div>
+    </div>
+
+    <!-- Step 2: Ask Questions -->
+    <div class="card" id="ask-section">
+        <label>Step 2: Ask a question about <span id="doc-name"></span></label>
+        <input type="text" id="question-input" placeholder="e.g. What is this document about?" onkeydown="if(event.key==='Enter') askQuestion()">
+        <button id="ask-btn" onclick="askQuestion()">Ask</button>
+        <div id="ask-status"></div>
+    </div>
+
+    <!-- Answers -->
+    <div id="answers-section"></div>
+
+    <script>
+        let sessionId = null;
+
+        function uploadPDF() {
+            const fileInput = document.getElementById("pdf-input");
+            const statusDiv = document.getElementById("upload-status");
+            const uploadBtn = document.getElementById("upload-btn");
+
+            if (!fileInput.files[0]) {
+                statusDiv.innerHTML = '<span class="error">Please select a PDF file first.</span>';
+                return;
+            }
+
+            const formData = new FormData();
+            formData.append("file", fileInput.files[0]);
+
+            uploadBtn.disabled = true;
+            statusDiv.innerHTML = "Reading and indexing the document...";
+
+            fetch("/upload/", {
+                method: "POST",
+                body: formData
+            })
+            .then(res => res.json())
+            .then(data => {
+                uploadBtn.disabled = false;
+                if (data.error) {
+                    statusDiv.innerHTML = '<span class="error">' + data.error + '</span>';
+                    return;
+                }
+                sessionId = data.session_id;
+                statusDiv.innerHTML = '<span class="success">✓ Ready! ' + data.chunks_count + ' chunks indexed.</span>';
+                document.getElementById("doc-name").textContent = data.filename;
+                document.getElementById("ask-section").style.display = "block";
+                document.getElementById("answers-section").innerHTML = "";
+            })
+            .catch(() => {
+                uploadBtn.disabled = false;
+                statusDiv.innerHTML = '<span class="error">Something went wrong. Is the server running?</span>';
+            });
+        }
+
+        function askQuestion() {
+            const questionInput = document.getElementById("question-input");
+            const statusDiv = document.getElementById("ask-status");
+            const askBtn = document.getElementById("ask-btn");
+            const question = questionInput.value.trim();
+
+            if (!question) {
+                statusDiv.innerHTML = '<span class="error">Please type a question.</span>';
+                return;
+            }
+
+            askBtn.disabled = true;
+            statusDiv.innerHTML = "Looking for the answer...";
+
+            fetch("/ask/", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ session_id: sessionId, question: question })
+            })
+            .then(res => res.json())
+            .then(data => {
+                askBtn.disabled = false;
+                statusDiv.innerHTML = "";
+
+                if (data.error) {
+                    statusDiv.innerHTML = '<span class="error">' + data.error + '</span>';
+                    return;
+                }
+
+                const confidence = (data.confidence * 100).toFixed(0) + "%";
+                const html = `
+                    <div class="answer-box">
+                        <div class="question">Q: ${data.question}</div>
+                        <div class="answer">A: ${data.answer}</div>
+                        <div class="confidence">Confidence: ${confidence}</div>
+                        <details>
+                            <summary>Show source text from document</summary>
+                            <p>${data.source_context}</p>
+                        </details>
+                    </div>
+                `;
+
+                const answersSection = document.getElementById("answers-section");
+                answersSection.innerHTML = html + answersSection.innerHTML;
+                questionInput.value = "";
+            })
+            .catch(() => {
+                askBtn.disabled = false;
+                statusDiv.innerHTML = '<span class="error">Something went wrong.</span>';
+            });
+        }
+    </script>
+
+</body>
+</html>
